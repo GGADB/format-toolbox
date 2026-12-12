@@ -1,0 +1,13 @@
+.venv/
+target/
+runtime/
+__pycache__/
+*.pyc
+.local/
+*.exe
+!/packaging/7zr.exe
+/NVIDIA Corporation/
+/screenshot.png
+.env
+.env.*
+/tests/
