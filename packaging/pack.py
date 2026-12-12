@@ -27,8 +27,12 @@ def prepare(name):
     if name=='python':
         for src in sorted((ROOT/'helpers').glob('*.py')):
             update(src,STAGE/'python/helpers'/src.name)
-        for src in [ROOT/'assets/LICENSE-lucide.txt',ROOT/'helpers/requirements.txt',ROOT/'packaging/NOTICE.md']:
-            update(src,STAGE/'python/notices'/src.name)
+        notices = STAGE / 'python/notices'
+        for relative_path in ('LICENSE', 'assets/LICENSE-lucide.txt', 'helpers/requirements.txt', 'packaging/NOTICE.md'):
+            src = ROOT / relative_path
+            update(src, notices / src.name)
+        for src in sorted((ROOT / 'packaging/licenses').glob('*.txt')):
+            update(src, notices / 'licenses' / src.name)
 
 def pack(name,force):
     prepare(name)

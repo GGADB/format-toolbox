@@ -4,7 +4,17 @@ Windows 64 位桌面工具，支持批量处理视频、音频、图片、文档
 
 ## 下载和使用
 
-从 GitHub Releases 下载 `格式工具箱.exe`，双击运行。首次使用相应功能时，内置引擎会解压到本机缓存。默认输出位置是 EXE 同目录的 `输出文件夹`，可在设置中更改。
+从 GitHub Releases 下载 `FormatToolbox.exe`，双击运行。首次使用相应功能时，内置引擎会解压到本机缓存。默认输出位置是 EXE 同目录的 `输出文件夹`，可在设置中更改。
+
+## 界面预览
+
+### 首页
+
+![格式工具箱的橙色主题首页，中央可添加文件，下方可选视频、音频、图片和文档工具](docs/images/home.png)
+
+### 工作页面
+
+![格式工具箱的橙色主题任务列表，展示三个待转换为 MP4 的示例视频](docs/images/workspace.png)
 
 ## 构建源码
 
@@ -32,4 +42,6 @@ $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path 
 .\.venv\Scripts\python.exe -X utf8 packaging/pack.py --binary (Join-Path $target 'release/rs-factory.exe')
 ```
 
-第三方运行组件及其许可文件位置见 [组件说明](packaging/NOTICE.md)。
+## 许可证
+
+项目自有源代码，包括 Python 助手和打包脚本，按 [GNU AGPL 第 3 版（AGPL-3.0-only）](LICENSE) 授权。第三方运行组件、依赖和图标适用各自的许可证，详见 [第三方组件、许可与源码](packaging/NOTICE.md)。
