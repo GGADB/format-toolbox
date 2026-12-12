@@ -28,7 +28,7 @@ Windows 64 位桌面工具，支持批量处理视频、音频、图片、文档
 
 ## 打包便携版
 
-1. 将 FFmpeg essentials 构建放入 `runtime/ffmpeg/<版本>/`，保留 `bin/ffmpeg.exe`、`LICENSE` 和 `README.txt`。将 LibreOffice 和 calibre 的 Windows x64 发行物分别解包到 `runtime/office/` 和 `runtime/calibre/`。所需目录结构可见 `packaging/stage_documents.py`。
+1. 从 [FFmpeg 构建发布页](https://github.com/Reubencfernandes/Open-Video-Craft/releases/tag/v1.0.5) 下载 `ffmpeg-n8.1.2-29-g703dcc25b9-win64-gpl.exe` 并保存为 `runtime/ffmpeg/btbn-703dcc25b9/bin/ffmpeg.exe`。打包脚本会核对二进制的 SHA-256，并随包放入[许可和对应源码下载地址](packaging/ffmpeg/README.txt)。将 LibreOffice 和 calibre 的 Windows x64 发行物分别解包到 `runtime/office/` 和 `runtime/calibre/`。所需目录结构可见 `packaging/stage_documents.py`。
 2. 在已安装依赖的 Python 3.12 虚拟环境中运行 `packaging/stage_python.py` 和 `packaging/stage_documents.py` 准备运行组件。
 3. 以 `portable` 功能重新构建，再由 `packaging/pack.py` 将编译产物和内置组件组装成单个 EXE。发布构建可用下面的命令移除本地路径。
 

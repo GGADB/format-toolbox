@@ -1,6 +1,6 @@
 [package]
 name = "rs-factory"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "本地批量媒体与文档处理工具"

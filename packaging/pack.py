@@ -7,6 +7,8 @@ LOCAL = ROOT / '.local'
 PROGRAM = ROOT / 'packaging/7zr.exe'
 ARCHIVES = LOCAL / 'archives'
 STAGE = LOCAL / 'pkg'
+FFMPEG = ROOT / 'runtime/ffmpeg/btbn-703dcc25b9/bin/ffmpeg.exe'
+FFMPEG_SHA256 = '070be6f5202e71a5e0bec88312230eebf2708f9b9ee3694596babf20902dddd2'
 PARTS = {'media': ('media',['bin','LICENSE','README.txt']), 'python':('python',['py','helpers','notices']),
          'office':('docs',['runtime/office']), 'calibre':('docs',['runtime/calibre'])}
 
@@ -20,10 +22,15 @@ def update(src, dst):
         shutil.copy2(src,dst)
 
 def prepare(name):
-    if name=='media':
-        src=next((ROOT/'runtime/ffmpeg').glob('*/bin/ffmpeg.exe')).parents[1]
-        for path in ('bin/ffmpeg.exe','LICENSE','README.txt'):
-            update(src/path, STAGE/'media'/path)
+    if name == 'media':
+        if not FFMPEG.is_file():
+            raise FileNotFoundError(f'{FFMPEG} missing; see the portable build instructions in README.md')
+        if digest(FFMPEG) != FFMPEG_SHA256:
+            raise ValueError(f'{FFMPEG} does not match the FFmpeg build documented in packaging/ffmpeg/README.txt')
+        media = STAGE / 'media'
+        update(FFMPEG, media / 'bin/ffmpeg.exe')
+        update(ROOT / 'packaging/licenses/GPL-3.0-only.txt', media / 'LICENSE')
+        update(ROOT / 'packaging/ffmpeg/README.txt', media / 'README.txt')
     if name=='python':
         for src in sorted((ROOT/'helpers').glob('*.py')):
             update(src,STAGE/'python/helpers'/src.name)
