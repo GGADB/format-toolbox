@@ -41,6 +41,8 @@ def prepare(name):
         for src in sorted((ROOT / 'packaging/licenses').glob('*.txt')):
             update(src, notices / 'licenses' / src.name)
 
+COMPRESSION = ['-mx=9','-md=64m','-mfb=128','-mmt=2','-ms=on','-mqs=on']
+
 def pack(name,force):
     prepare(name)
     base,parts=PARTS[name]; base=STAGE/base
@@ -49,7 +51,7 @@ def pack(name,force):
         path=base/part
         if not path.exists(): raise FileNotFoundError(path)
         files.extend(sorted(p for p in path.rglob('*') if p.is_file()) if path.is_dir() else [path])
-    sig=hashlib.sha256()
+    sig=hashlib.sha256(' '.join(COMPRESSION).encode('ascii'))
     for f in files:
         sig.update(f.relative_to(base).as_posix().encode()); sig.update(struct.pack('<QQ', f.stat().st_size, f.stat().st_mtime_ns))
     target=ARCHIVES/(name+'.7z'); manifest=target.with_suffix('.manifest')
@@ -57,7 +59,7 @@ def pack(name,force):
     print('Packing',name,'...',flush=True)
     with tempfile.TemporaryDirectory(dir=ARCHIVES) as d:
         temp=Path(d)/target.name
-        subprocess.run([PROGRAM,'a','-t7z','-mx=7','-mmt=3','-ms=on','-bsp0','-y',temp,*parts],cwd=base,check=True)
+        subprocess.run([PROGRAM,'a','-t7z',*COMPRESSION,'-bsp0','-y',temp,*parts],cwd=base,check=True)
         subprocess.run([PROGRAM,'t','-bsp0',temp],cwd=base,check=True,stdout=subprocess.DEVNULL)
         temp.replace(target)
     manifest.write_text(sig.hexdigest())
@@ -69,11 +71,17 @@ def main():
     parser.add_argument('--output',type=Path,default=ROOT.parent/'格式工具箱.exe')
     parser.add_argument('--only',nargs='+',choices=tuple(PARTS))
     parser.add_argument('--repack',action='store_true')
+    edition=parser.add_mutually_exclusive_group()
+    edition.add_argument('--lite',action='store_true',help='Embed media only; use verified external document components')
+    edition.add_argument('--office',action='store_true',help='Embed media, PDF and Office; leave ebooks optional')
     args=parser.parse_args();ARCHIVES.mkdir(parents=True,exist_ok=True)
     if digest(PROGRAM)!='256feca8e274e5da655e2a284fabafd9f554365eb164862089dacd4e8276d282':raise ValueError('Unexpected 7zr build')
-    archives={name:pack(name,args.repack) for name in args.only or PARTS}
+    parts=['media'] if args.lite else ['media','python','office'] if args.office else PARTS
+    archives={name:pack(name,args.repack) for name in args.only or parts}
     if args.only:return
     output=args.output.resolve();output.parent.mkdir(parents=True,exist_ok=True)
+    if (args.lite or args.office) and output==ROOT.parent/'格式工具箱.exe':
+        raise ValueError('Use a separate --output for the selected edition')
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         binary=Path(temp)/output.name
         shutil.copyfile(args.binary,binary)
@@ -85,6 +93,7 @@ def main():
             data=json.dumps(index,separators=(',',':')).encode('ascii');fp.write(data);fp.write(struct.pack('<Q',len(data))+b'FTBX0001')
         binary.replace(output)
     print(output,output.stat().st_size,digest(output))
-    (ARCHIVES/'index.json').write_text(json.dumps(index,indent=2))
+    prefix='lite-' if args.lite else 'office-' if args.office else ''
+    (ARCHIVES/(prefix+'index.json')).write_text(json.dumps(index,indent=2))
 
 if __name__=='__main__':main()

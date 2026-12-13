@@ -4,7 +4,9 @@ Windows 64 位桌面工具，支持批量处理视频、音频、图片、文档
 
 ## 下载和使用
 
-从 GitHub Releases 下载 `FormatToolbox.exe`，双击运行。首次使用相应功能时，内置引擎会解压到本机缓存。默认输出位置是 EXE 同目录的 `输出文件夹`，可在设置中更改。
+从 [GitHub Releases](https://github.com/GGADB/format-toolbox/releases/latest) 下载 `FormatToolbox.exe`，双击运行。首次使用相应功能时，内置引擎会解压到本机缓存。默认输出位置是 EXE 同目录的 `输出文件夹`，可在设置中更改。
+
+v1.0.6 办公版内置影音、图片、PDF 工具和 Word、Excel、PPT 转 PDF 引擎，无需联网安装。电子书转换可在「组件管理」中按需安装。Excel 导出时会保留原表列宽，若文字被截断，请先加宽对应列。
 
 ## 界面预览
 
@@ -17,6 +19,8 @@ Windows 64 位桌面工具，支持批量处理视频、音频、图片、文档
 ![格式工具箱的橙色主题任务列表，展示三个待转换为 MP4 的示例视频](docs/images/workspace.png)
 
 ## 构建源码
+
+复现办公版时，在下方 `pack.py` 打包命令中添加 `--office --output FormatToolbox.exe`。使用 `--lite` 可改为仅内置影音组件。
 
 当前构建目标为 `x86_64-pc-windows-gnu`。需要安装带 GNU 工具链的 Rust 和提供 `gcc`、`windres` 的 Windows 工具链。将工具链的 `bin` 目录加入 `PATH`，也可用 `W64DEVKIT_BIN` 指定。
 

@@ -26,6 +26,9 @@ fn main()->eframe::Result<()>{
     eframe::run_native("格式工具箱",eframe::NativeOptions{viewport,..Default::default()},Box::new(move|cc|{cc.egui_ctx.set_fonts(fonts.join().unwrap_or_default());Ok(Box::new(ui::App::new(&cc.egui_ctx,paths)))}))
 }
 fn cli(args:&[String])->worker::Result<()>{
+    if args.len()==2 && matches!(args[0].as_str(),"--install-component"|"--remove-component"){
+        return worker::bundle::change(&args[1],args[0]=="--remove-component")
+    }
     let usage="--list   |   --cli <ID> <输入或 -> <输出> [开始 结束] [--input 路径] [--参数 值]   |   --job 任务.json";
     let mut j=match args[0].as_str(){
         "--list"=>{for p in presets::PRESETS{println!("{}\t{}\t{}\t{}",p.id,p.name,p.ext,p.hint)}return Ok(())},

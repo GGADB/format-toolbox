@@ -18,7 +18,7 @@ impl Preset {
     pub fn accepts_folder(self)->bool {self.cat==Disc && !matches!(self.id,"r_iso"|"r_cso") ||matches!(self.id,"d_zip"|"d_7z")}
     pub fn group(self)->&'static str{match self.cat{Video if self.id.starts_with("t_")=>"剪辑与工具", Audio if self.id.starts_with("t_")=>"音频工具",Image if self.external()=>"图片工具",Document if matches!(self.id,"d_epub"|"d_mobi"|"d_azw3")=>"电子书",Document if matches!(self.id,"d_zip"|"d_7z"|"d_unpack")=>"压缩与解压",Document=>"PDF 与办公文档",Disc=>"光盘与镜像",Tool=>"常用工具",_=>"输出格式"}}
     pub fn matches(self,query:&str)->bool{let q=query.trim().to_lowercase().replace(' ',"");let aliases=match self.id{
-        "v_mp4"=>"压缩视频 视频压缩 视频变小 改大小 转mp4 改格式", "i_jpg"=>"压缩图片 图片压缩 照片变小 图片变小 jpeg 照片压缩", "a_mp3"=>"提取声音 视频转音频 视频转mp3 只要声音 音乐", "t_trim"=>"剪一段视频 裁剪视频 截取片段 剪视频 切视频", "t_join"=>"拼接视频 合并视频 视频拼接", "t_silent"=>"去掉声音 去声音 消音 去除音频", "t_edit"=>"修图 拼图 照片裁剪", "t_record"=>"录屏 屏幕录制", "d_word"=>"pdf转word pdf转docx", "d_picpdf"=>"图片合成pdf 照片转pdf jpg转pdf", "d_pdf"=>"word转pdf docx转pdf ppt转pdf excel转pdf", "d_unpack"=>"解压缩 打开压缩包", _=>""};
+        "t_noise"=>"音频降噪 去杂音 去噪音 去底噪", "t_level"=>"音量均衡 统一响度 音量标准化", "t_pause"=>"去静音 删除空白 去除静音 去停顿", "v_mp4"=>"压缩视频 视频压缩 视频变小 改大小 转mp4 改格式", "i_jpg"=>"压缩图片 图片压缩 照片变小 图片变小 jpeg 照片压缩", "a_mp3"=>"提取声音 视频转音频 视频转mp3 只要声音 音乐", "t_trim"=>"剪一段视频 裁剪视频 截取片段 剪视频 切视频", "t_join"=>"拼接视频 合并视频 视频拼接", "t_silent"=>"去掉声音 去声音 消音 去除音频", "t_edit"=>"修图 拼图 照片裁剪", "t_record"=>"录屏 屏幕录制", "d_word"=>"pdf转word pdf转docx", "d_picpdf"=>"图片合成pdf 照片转pdf jpg转pdf", "d_pdf"=>"word转pdf docx转pdf ppt转pdf excel转pdf", "d_unpack"=>"解压缩 打开压缩包", _=>""};
         format!("{} {} {} {} {}",self.name,self.ext,self.hint,self.id,aliases).to_lowercase().replace(' ',"").contains(&q)}
     pub fn for_input(self,path:&std::path::Path)->bool{
         let ext=path.extension().and_then(|x|x.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -86,12 +86,20 @@ Audio {
 "a_mp2" "MP2" "mp2" "music" "MPEG Layer II 音频";
 "a_aiff" "AIFF" "aiff" "audio-waveform" "未压缩 PCM 音频";
 "a_alac" "ALAC" "m4a" "audio-lines" "苹果无损音频 M4A";
+"a_wv" "WavPack" "wv" "audio-waveform" "无损压缩音频，保存为 WV";
+"a_tta" "TTA" "tta" "audio-waveform" "True Audio 无损音乐";
+"a_au" "AU" "au" "audio-lines" "Sun AU 未压缩音频";
+"a_caf" "CAF" "caf" "audio-lines" "苹果 Core Audio 未压缩音频";
+"a_eac3" "E-AC3" "eac3" "volume-2" "杜比数字增强音频";
 "a_m4r" "M4R" "m4r" "smartphone" "iPhone 铃声音频，按需设置时间范围";
 "t_ajoin" "音频合并" "mp3" "merge" "按列表顺序拼接为 MP3";
 "t_asplit" "音频分割" "" "scissors" "按固定时间分段，导出多段 MP3";
 "t_mix" "音频混合" "mp3" "blend" "将多条音轨同时混合为 MP3";
 "t_audio" "分离音轨" "mka" "split" "不重编码，提取原始音频到 MKA";
 "t_mp3" "提取音频" "mp3" "file-music" "从视频中提取音频并转为 MP3";
+"t_noise" "录音降噪" "mp3" "mic" "降低持续的背景杂音，保存为 MP3";
+"t_level" "统一音量" "mp3" "volume-2" "响度标准化至 -16 LUFS，保存为 MP3";
+"t_pause" "缩短长停顿" "mp3" "scissors" "缩短录音里超过 1 秒的静音，保存为 MP3";
 "t_tts" "文字朗读" "wav" "mic" "输入文字或选择 TXT，使用系统本地语音合成 WAV";
 }
 Image {

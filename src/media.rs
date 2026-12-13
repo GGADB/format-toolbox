@@ -244,7 +244,7 @@ pub fn args(
             }
             "matroska"
         }
-        "t_mp3" | "t_ajoin" | "t_mix" | "t_asplit" => audio(&mut a, &c, id, inputs.len(), span)?,
+        "t_noise" | "t_level" | "t_pause" | "t_mp3" | "t_ajoin" | "t_mix" | "t_asplit" => audio(&mut a, &c, id, inputs.len(), span)?,
         _ if id.starts_with("a_") => audio(&mut a, &c, id, inputs.len(), span)?,
         _ => {
             let image = id.starts_with("i_") || id == "t_frames";
@@ -379,7 +379,7 @@ fn encode_audio(a: &mut Args, c: &Settings, codec: &str, default_br: &str) -> Re
                 rate = 48000;
             }
         }
-        "ac3" if ![32000, 44100, 48000].contains(&rate) => rate = 48000,
+        "ac3" | "eac3" if ![32000, 44100, 48000].contains(&rate) => rate = 48000,
         "mp2" if rate == 0 => rate = 48000,
         "flac" => opt(a, "-compression_level", 8),
         _ => {}
@@ -411,7 +411,7 @@ fn encode_audio(a: &mut Args, c: &Settings, codec: &str, default_br: &str) -> Re
 
 fn audio(a: &mut Args, c: &Settings, id: &str, n: usize, span: Span) -> Res<&'static str> {
     let (codec, br, mux) = match id {
-        "a_mp3" | "t_mp3" | "t_ajoin" | "t_mix" | "t_asplit" => ("libmp3lame", "192k", "mp3"),
+        "a_mp3" | "t_noise" | "t_level" | "t_pause" | "t_mp3" | "t_ajoin" | "t_mix" | "t_asplit" => ("libmp3lame", "192k", "mp3"),
         "a_wav" => ("pcm_s16le", "", "wav"),
         "a_flac" => ("flac", "", "flac"),
         "a_m4a" => ("aac", "192k", "ipod"),
@@ -425,11 +425,27 @@ fn audio(a: &mut Args, c: &Settings, id: &str, n: usize, span: Span) -> Res<&'st
         "a_mp2" => ("mp2", "192k", "mp2"),
         "a_aiff" => ("pcm_s16be", "", "aiff"),
         "a_alac" => ("alac", "", "ipod"),
+        "a_wv" => ("wavpack", "", "wv"),
+        "a_tta" => ("tta", "", "tta"),
+        "a_au" => ("pcm_s16be", "", "au"),
+        "a_caf" => ("pcm_s16le", "", "caf"),
+        "a_eac3" => ("eac3", "192k", "eac3"),
         "a_m4r" => ("aac", "128k", "ipod"),
         _ => return Err(format!("未知音频任务：{id}")),
     };
     a.push("-vn".into());
-    let filters = audio_filters(c, true)?;
+    let mut filters = audio_filters(c, true)?;
+    match id {
+        "t_noise" if !c.on("denoise") => filters.insert(0,"afftdn=nr=12".into()),
+        "t_level" if !c.on("normalize") => {
+            filters.push("loudnorm=I=-16:TP=-1.5:LRA=11".into());
+            if c.get("rate").is_empty() { opt(a,"-ar",48000); }
+        }
+        _ => {}
+    }
+    if id=="t_pause" || c.on("short_pauses") {
+        filters.insert(0,"silenceremove=stop_periods=-1:stop_duration=1:stop_threshold=-48dB:stop_silence=0.25,asetpts=N/SR/TB".into());
+    }
     if matches!(id, "t_ajoin" | "t_mix") {
         // Bring heterogeneous inputs to a common clock and layout before joining or mixing.
         let track = c.track()?;

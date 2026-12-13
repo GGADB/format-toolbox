@@ -73,7 +73,7 @@ impl Draft{
         let choices=match id{
             "v_mp4"|"v_mp4h"|"v_mkv"|"v_mov"|"v_mobile"=>Some(("crf",["28","","18"],["文件更小","日常使用","画面更清晰"],["适合发给朋友，画质会降低","平衡画质和文件大小，推荐","适合保留细节，文件会更大"])),
             "i_jpg"|"i_webp"=>Some(("quality",["65","","98"],["文件更小","日常使用","保留细节"],["适合聊天和邮件","适合手机、电脑上查看","适合打印，文件会更大"])),
-            "a_mp3"|"t_mp3"|"a_m4a"=>Some(("abitrate",["96","","256"],["人声","日常使用","高音质"],["适合课程和录音","听歌和看视频都合适","保留更多声音细节"])),
+            "t_noise"|"t_level"|"t_pause"|"a_mp3"|"t_mp3"|"a_m4a"=>Some(("abitrate",["96","","256"],["人声","日常使用","高音质"],["适合课程和录音","听歌和看视频都合适","保留更多声音细节"])),
             _=>None};
         if let Some((key,values,names,hints))=choices{
             let mut change=None;
@@ -110,7 +110,7 @@ impl Draft{
         }else if self.tab==2{
             if video{toggle(ui,c,"mute",if id=="t_music"{"移除原声，仅保留背景音乐"}else{"不保留音频"})}
             if video||id=="t_mux"{audio_format(ui,c,id)}
-            pair(ui,c,("volume","音量 %","100"),("delay","延迟 ms","0"));pair(ui,c,("fade_in","淡入 秒","0"),("fade_out","淡出 秒","0"));entry(ui,c,"audio_track","音轨序号","0 为第一条");ui.horizontal_wrapped(|ui|{toggle(ui,c,"normalize","响度标准化");if p.cat==Category::Audio{toggle(ui,c,"denoise","音频降噪")}});
+            pair(ui,c,("volume","音量 %","100"),("delay","延迟 ms","0"));pair(ui,c,("fade_in","淡入 秒","0"),("fade_out","淡出 秒","0"));entry(ui,c,"audio_track","音轨序号","0 为第一条");ui.horizontal_wrapped(|ui|{if id!="t_level"{toggle(ui,c,"normalize","响度标准化")}if p.cat==Category::Audio{if id!="t_noise"{toggle(ui,c,"denoise","音频降噪")}if id!="t_pause"{toggle(ui,c,"short_pauses","缩短长停顿")}}});
         }else if self.tab==3{entry(ui,c,"title","标题","保留源标题");entry(ui,c,"artist","艺术家","保留源作者");}
         else if p.media(){
             if matches!(id,"t_crop"|"t_delogo"){entry(ui,c,"rect",if id=="t_crop"{"保留区域"}else{"去标区域"},"x,y,宽,高  或在预览中框选");}
@@ -154,4 +154,4 @@ impl Draft{
         });if result.is_top_modal&&!result.any_popup_open&&ctx.input_mut(|i|i.consume_key(Modifiers::NONE,Key::Escape)){self.canceled=true}
     }
 }
-fn audio_format(ui:&mut Ui,c:&mut Params,id:&str){if !matches!(id,"a_flac"|"a_alac"|"a_wav"|"a_aiff"){entry(ui,c,"abitrate","码率 kbps","自动");}if id!="a_amr"{choose(ui,c,"rate","采样率",&[("","自动"),("8000","8000 Hz"),("16000","16000 Hz"),("22050","22050 Hz"),("32000","32000 Hz"),("44100","44100 Hz"),("48000","48000 Hz"),("96000","96000 Hz")]);choose(ui,c,"channels","声道",&[("","自动"),("1","单声道"),("2","双声道")]);}}
+fn audio_format(ui:&mut Ui,c:&mut Params,id:&str){if !matches!(id,"a_flac"|"a_wv"|"a_tta"|"a_au"|"a_caf"|"a_alac"|"a_wav"|"a_aiff"){entry(ui,c,"abitrate","码率 kbps","自动");}if id!="a_amr"{choose(ui,c,"rate","采样率",&[("","自动"),("8000","8000 Hz"),("16000","16000 Hz"),("22050","22050 Hz"),("32000","32000 Hz"),("44100","44100 Hz"),("48000","48000 Hz"),("96000","96000 Hz")]);choose(ui,c,"channels","声道",&[("","自动"),("1","单声道"),("2","双声道")]);}}

@@ -21,10 +21,35 @@ pub fn accent(p:&Preset)->Color32{match p.id{
     "t_record"|"v_flv"|"t_delogo"|"t_silent"|"t_asplit"|"a_ac3"=>RED,
     "d_word"|"d_unpack"|"a_m4a"=>CLAY,
     _=>match p.cat{Category::Audio=>Color32::from_rgb(115,84,135),Category::Document=>RED,Category::Disc=>Color32::from_rgb(42,119,126),_=>CLAY}}}
+fn system_font(path:std::path::PathBuf)->std::io::Result<FontData>{
+    #[cfg(windows)] {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::{Foundation::CloseHandle,System::Memory::*};
+        let file=std::fs::OpenOptions::new().read(true).share_mode(1).open(&path)?;
+        let len=file.metadata()?.len();
+        if len>0 && len<=isize::MAX as u64 {
+            // Keep the two read-only views alive for the process lifetime. Windows
+            // retains the backing file; the font parser borrows the mapped bytes.
+            unsafe {
+                let mapping=CreateFileMappingW(file.as_raw_handle(),std::ptr::null(),PAGE_READONLY,0,0,std::ptr::null());
+                if !mapping.is_null(){
+                    let view=MapViewOfFile(mapping,FILE_MAP_READ,0,0,0);
+                    CloseHandle(mapping);
+                    if !view.Value.is_null(){
+                        let data=std::slice::from_raw_parts(view.Value.cast::<u8>(),len as usize);
+                        return Ok(FontData::from_static(data));
+                    }
+                }
+            }
+        }
+    }
+    std::fs::read(path).map(FontData::from_owned)
+}
 pub fn fonts()->FontDefinitions{
     let mut fonts=FontDefinitions::default();
-    for (key,path) in [("cn","msyh.ttc"),("bold","msyhbd.ttc")]{if let Ok(bytes)=std::fs::read(std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(||"C:/Windows".into())).join("Fonts").join(path)){
-        fonts.font_data.insert(key.into(),Arc::new(FontData::from_owned(bytes)));
+    for (key,path) in [("cn","msyh.ttc"),("bold","msyhbd.ttc")]{if let Ok(font)=system_font(std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(||"C:/Windows".into())).join("Fonts").join(path)){
+        fonts.font_data.insert(key.into(),Arc::new(font));
         if key=="cn"{fonts.families.get_mut(&FontFamily::Proportional).unwrap().insert(0,key.into());fonts.families.get_mut(&FontFamily::Monospace).unwrap().push(key.into());}
     }}
     let mut family=fonts.families.get(&FontFamily::Proportional).unwrap().clone();if fonts.font_data.contains_key("bold"){family.insert(0,"bold".into())}fonts.families.insert(FontFamily::Name("strong".into()),family);fonts

@@ -2,7 +2,7 @@ use crate::{editor::{self,Draft},look::*,presets::{self,Category,Preset,PRESETS,
 use egui::*;
 use rfd::FileDialog;
 use serde::{Serialize,Deserialize};
-use std::{collections::{HashSet,HashMap},path::{Path,PathBuf},process::Command,sync::mpsc::{self,Receiver,Sender},time::{Duration,Instant},fs};
+use std::{collections::{HashSet,HashMap},path::{Path,PathBuf},process::Command,sync::mpsc::{self,Receiver},time::{Duration,Instant},fs};
 const CLEAR:Color32=Color32::TRANSPARENT;
 #[derive(Clone,Serialize,Deserialize)]#[serde(default)]
 struct Prefs {ff:String,folder:Option<PathBuf>,parallel:usize,open_done:bool,notify:bool,theme:usize,defaults:HashMap<String,Params>,favorites:Vec<String>,last:String,compact:bool}
@@ -17,16 +17,32 @@ impl Prefs{
 #[derive(Clone,Copy,PartialEq)]enum Filter{All,Pending,Running,Done,Failed}
 impl Filter{fn matches(self,t:&Task)->bool{match self{Self::All=>true,Self::Pending=>t.state==State::Pending,Self::Running=>t.state==State::Running,Self::Done=>t.state==State::Done,Self::Failed=>matches!(t.state,State::Failed|State::Canceled)}}}
 #[derive(Clone,Copy)]enum Action{Choose(&'static Preset),Remove,RemoveOne(u64),Retry,RetryOne(u64),Edit(u64),Detail(u64),Preview(u64),Reveal(u64),Open(u64),Cancel(u64),Finish(u64),Move(u64,i32),EditSelected,Start,Add(bool),Quick(&'static str),SetOutput,Save,Load,Options,Help,Clear,Stop}
-struct ThumbPool{requests:Sender<(PathBuf,String)>,responses:Receiver<(PathBuf,Option<ColorImage>)>,cache:HashMap<PathBuf,Option<TextureHandle>>}
+struct ThumbPool{recent:std::collections::VecDeque<PathBuf>,requests:mpsc::SyncSender<(PathBuf,String)>,responses:Receiver<(PathBuf,Option<ColorImage>)>,cache:HashMap<PathBuf,Option<TextureHandle>>}
 impl ThumbPool{
-    fn new(ctx:&Context)->Self{let (tx,rx)=mpsc::channel::<(PathBuf,String)>();let (rtx,rrx)=mpsc::channel();let ctx=ctx.clone();std::thread::spawn(move||{
-        for (path,ff) in rx{let image=(||{worker::bundle::media(&ff).ok()?;let data=worker::hidden(Command::new(ff).args(["-loglevel","error","-nostdin","-threads","1","-protocol_whitelist","file,pipe,crypto,data","-i"]).arg(&path).args(["-frames:v","1","-vf","scale=160:100:force_original_aspect_ratio=decrease,pad=160:100:(ow-iw)/2:(oh-ih)/2:color=0x1d2737","-threads","1","-f","image2pipe","-vcodec","png","-"])).output().ok()?;
+    fn new(ctx:&Context)->Self{let (tx,rx)=mpsc::sync_channel::<(PathBuf,String)>(12);let (rtx,rrx)=mpsc::sync_channel(8);let ctx=ctx.clone();std::thread::spawn(move||{
+        for (path,ff) in rx{let image=(||{worker::bundle::media(&ff).ok()?;let data=worker::hidden(Command::new(ff).args(["-loglevel","error","-nostdin","-threads","1","-protocol_whitelist","file,pipe,crypto,data","-i"]).arg(&path).args(["-frames:v","1","-vf","scale=128:80:force_original_aspect_ratio=decrease,pad=128:80:(ow-iw)/2:(oh-ih)/2:color=0x1d2737","-threads","1","-f","image2pipe","-vcodec","png","-"])).output().ok()?;
             let img=image::load_from_memory(&data.stdout).ok()?.into_rgba8();Some(ColorImage::from_rgba_unmultiplied([img.width()as usize,img.height()as usize],&img))})();if rtx.send((path,image)).is_err(){break}ctx.request_repaint();}
-    });Self{requests:tx,responses:rrx,cache:HashMap::new()}}
-    fn update(&mut self,ctx:&Context){while let Ok((path,img))=self.responses.try_recv(){self.cache.insert(path,img.map(|im|ctx.load_texture("preview",im,TextureOptions::LINEAR)));}}
-    fn get(&mut self,p:&Path,ff:&str)->Option<&TextureHandle>{if !self.cache.contains_key(p){if self.cache.len()>300{self.cache.clear()}self.cache.insert(p.into(),None);if presets::find("i_jpg").unwrap().for_input(p){let _=self.requests.send((p.into(),ff.into()));}}self.cache[p].as_ref()}
+    });Self{recent:Default::default(),requests:tx,responses:rrx,cache:HashMap::new()}}
+    fn update(&mut self,ctx:&Context){while let Ok((path,img))=self.responses.try_recv(){if !self.cache.contains_key(&path){continue}self.cache.insert(path,img.map(|im|ctx.load_texture("preview",im,TextureOptions::LINEAR)));}}
+    fn get(&mut self,p:&Path,ff:&str)->Option<&TextureHandle>{
+        if let Some(pos)=self.recent.iter().rposition(|v|v==p){
+            let path=self.recent.remove(pos).unwrap();
+            self.recent.push_back(path);
+        }else{
+            if self.recent.len()>=72{
+                if let Some(old)=self.recent.pop_front(){self.cache.remove(&old);}
+            }
+            self.recent.push_back(p.into());
+            self.cache.insert(p.into(),None);
+            if presets::find("i_jpg").unwrap().for_input(p){if self.requests.try_send((p.into(),ff.into())).is_err(){self.cache.remove(p);self.recent.pop_back();}}
+        }
+        self.cache.get(p)?.as_ref()
+    }
 }
 pub struct App{
+    manager:components::Manager,
+    home_query:String,
+    batch:HashSet<u64>,
     welcome_open:bool,home:bool,suggest:Vec<PathBuf>,launches:Vec<Receiver<worker::Result<()>>>,art:Art,prefs:Prefs,settings:Prefs,ff:String,queue:Queue,checked:HashSet<u64>,category:Category,selected:&'static Preset,filter:Filter,search:String,favorites:bool,
     draft:Option<Draft>,dialog:Dialog,toast:String,toast_at:Instant,started:Option<Instant>,elapsed:f64,thumbs:ThumbPool,exit_wait:bool,asked_search:bool,last_click:Option<u64>,
     #[cfg(feature="preview")] shot:Option<(PathBuf,Instant)>,
@@ -34,21 +50,22 @@ pub struct App{
 impl App{
     pub fn new(ctx:&Context,paths:Vec<PathBuf>)->Self{
         init(ctx);let prefs=Prefs::load();let selected=presets::find(&prefs.last).filter(|p|!p.external()&&!p.no_file()).unwrap_or(&PRESETS[0]);let ff=prefs.engine();
-        let mut app=Self{welcome_open:true,home:true,suggest:vec![],launches:vec![],art:Art::new(ctx),settings:prefs.clone(),prefs,ff,queue:Queue::default(),checked:HashSet::new(),category:selected.cat,selected,filter:Filter::All,search:String::new(),favorites:false,draft:None,dialog:Dialog::None,toast:String::new(),toast_at:Instant::now(),started:None,elapsed:0.,thumbs:ThumbPool::new(ctx),exit_wait:false,asked_search:false,last_click:None,
+        let mut app=Self{manager:Default::default(),home_query:String::new(),batch:HashSet::new(),welcome_open:true,home:true,suggest:vec![],launches:vec![],art:Art::new(ctx),settings:prefs.clone(),prefs,ff,queue:Queue::default(),checked:HashSet::new(),category:selected.cat,selected,filter:Filter::All,search:String::new(),favorites:false,draft:None,dialog:Dialog::None,toast:String::new(),toast_at:Instant::now(),started:None,elapsed:0.,thumbs:ThumbPool::new(ctx),exit_wait:false,asked_search:false,last_click:None,
         #[cfg(feature="preview")]shot:std::env::var_os("RSF_SCREENSHOT").map(|p|(p.into(),Instant::now()))};
         let auto=std::env::var_os("RSF_AUTOSTART").is_some();
         let demo=cfg!(feature="preview")&&std::env::var_os("RSF_SAMPLE_UI").is_some();
         if !paths.is_empty()&&!auto&&!demo{app.suggest=paths}else if !paths.is_empty(){app.welcome_open=false;let p=presets::find("v_mp4").unwrap();let mut d=app.draft_for(p,vec![]);d.add(paths);if d.scan.is_none(){match d.jobs(HashSet::new()){Ok(jobs)=>{for j in jobs{app.queue.add(j)}if std::env::var_os("RSF_AUTOSTART").is_some(){app.start()}},Err(e)=>{d.error=e;app.draft=Some(d)}}}else{app.draft=Some(d)}}
-        #[cfg(feature="preview")] {if let Ok(v)=std::env::var("RSF_SAMPLE_UI"){match v.as_str(){"options"=>app.dialog=Dialog::Options,"advanced"=>{let mut d=app.draft_for(presets::find("v_mp4").unwrap(),app.queue.tasks.iter().flat_map(|t|t.job.inputs.clone()).collect());d.advanced=true;app.draft=Some(d)},"docs"=>{app.home=false;app.category=Category::Document},"suggest"=>{app.welcome_open=true;app.suggest=app.queue.tasks.iter().take(1).flat_map(|t|t.job.inputs.clone()).collect();app.queue.tasks.clear()},"edit"=>app.perform(Action::EditSelected),"help"=>app.dialog=Dialog::Help,_=>if let Some(p)=presets::find(&v){app.category=p.cat;app.draft=Some(app.draft_for(p,app.queue.tasks.iter().flat_map(|t|t.job.inputs.clone()).collect()))}}}}
+        #[cfg(feature="preview")] {if let Ok(v)=std::env::var("RSF_SAMPLE_UI"){match v.as_str(){"components"=>app.manager.show(),"options"=>app.dialog=Dialog::Options,"advanced"=>{let mut d=app.draft_for(presets::find("v_mp4").unwrap(),app.queue.tasks.iter().flat_map(|t|t.job.inputs.clone()).collect());d.advanced=true;app.draft=Some(d)},"docs"=>{app.home=false;app.category=Category::Document},"suggest"=>{app.welcome_open=true;app.suggest=app.queue.tasks.iter().take(1).flat_map(|t|t.job.inputs.clone()).collect();app.queue.tasks.clear()},"edit"=>app.perform(Action::EditSelected),"help"=>app.dialog=Dialog::Help,_=>if let Some(p)=presets::find(&v){app.category=p.cat;app.draft=Some(app.draft_for(p,app.queue.tasks.iter().flat_map(|t|t.job.inputs.clone()).collect()))}}}}
         app
     }
     fn tip(&mut self,msg:impl Into<String>){self.toast=msg.into();self.toast_at=Instant::now()}
     fn save(&mut self){if let Err(e)=self.prefs.save(){self.tip(format!("设置未保存  {e}"))}}
-    fn start(&mut self){self.welcome_open=false;if self.queue.paused{self.queue.paused=false;return}if self.queue.running||self.queue.count(State::Pending)==0{return}self.started=Some(Instant::now());self.elapsed=0.;self.queue.running=true;self.filter=Filter::All;self.toast.clear()}
+    fn start(&mut self){self.welcome_open=false;if self.queue.paused{self.queue.paused=false;return}if self.queue.running||self.queue.count(State::Pending)==0{return}self.started=Some(Instant::now());self.elapsed=0.;self.batch.clear();self.queue.running=true;self.filter=Filter::All;self.toast.clear()}
     fn folder(&self)->PathBuf{self.prefs.folder.clone().or_else(||self.queue.tasks.last().and_then(|t|t.job.output.parent().map(Path::to_path_buf))).unwrap_or_else(worker::default_dir)}
     fn draft_for(&self,p:&'static Preset,files:Vec<PathBuf>)->Draft{let dir=if p.cat==Category::Disc||p.no_file()||p.id=="t_tts"{Some(self.folder())}else{self.prefs.folder.clone()};Draft::new(p,files,self.prefs.defaults.get(p.id).cloned().unwrap_or_default(),dir)}
     fn checked_files(&self)->Vec<PathBuf>{self.queue.tasks.iter().filter(|t|self.checked.contains(&t.serial)).flat_map(|t|t.job.inputs.clone()).collect()}
     fn choose(&mut self,p:&'static Preset,files:Vec<PathBuf>){
+        if components::missing(p).is_some(){self.manager.pending=Some((p,files));self.manager.show();return}
         if p.external(){if let Some(f)=files.first().cloned().or_else(||FileDialog::new().pick_file()){self.launch(f,p.id=="t_edit")}return}
         let mut draft=self.draft_for(p,vec![]);if !p.no_file(){draft.add(files)}self.draft=Some(draft);
     }
@@ -102,10 +119,11 @@ impl App{
         if a.btn(ui,"folder-open",if r.width()<1060.&&!q.tasks.is_empty(){""}else{"打开保存位置"},CLEAR,TEXT,if r.width()<1060.&&!q.tasks.is_empty(){36.}else{133.},38.,true).on_hover_text("打开保存位置").clicked(){if let Err(e)=fs::create_dir_all(&dir).map_err(|e|e.to_string()).and_then(|_|reveal(&dir)){self.toast=e;self.toast_at=Instant::now()}}
         ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
             if a.btn(ui,"settings","",CLEAR,TEXT,34.,36.,true).on_hover_text("设置").clicked(){action=Some(Action::Options)}
+            if worker::bundle::has_extensions(){let full=q.tasks.is_empty()&&r.width()>1040.;if a.btn(ui,"cloud-download",if full{"组件管理"}else{""},TINT,CLAY,if full{114.}else{36.},36.,true).on_hover_text("组件管理").clicked(){self.manager.show()}}
             if a.btn(ui,"circle-help","",CLEAR,TEXT,34.,36.,true).on_hover_text("使用帮助  F1").clicked(){action=Some(Action::Help)}
             if q.tasks.is_empty(){if a.btn(ui,"file-input","打开任务列表",CLEAR,TEXT,124.,36.,true).clicked(){action=Some(Action::Load)}return}ui.add_space(4.);ui.separator();ui.add_space(6.);
             let active=q.count(State::Running)>0;let busy=q.running||active;
-            if !busy&&q.count(State::Pending)==0{if let Some(t)=q.tasks.iter().rev().find(|t|t.state==State::Done){if a.btn(ui,"folder-open","查看结果",GREEN,WHITE,128.,38.,true).clicked(){action=Some(Action::Reveal(t.serial))}return}}
+            if !busy&&q.count(State::Pending)==0{if let Some(t)=q.tasks.iter().rev().find(|t|t.state==State::Done&&self.batch.contains(&t.serial)){if a.btn(ui,"folder-open","查看结果",GREEN,WHITE,128.,38.,true).clicked(){action=Some(Action::Reveal(t.serial))}return}}
             if busy&&a.btn(ui,"square","停止",WHITE,RED,85.,38.,q.running).clicked(){action=Some(Action::Stop)}
             let (txt,key)=if q.paused{("继续处理","play")}else if q.running{("暂停派发","pause")}else{("开始处理","play")};
             if a.btn(ui,key,txt,CLAY,WHITE,128.,38.,q.running||!active&&q.count(State::Pending)>0).on_hover_text(if q.running&&!q.paused{"现有任务继续，暂停派发新任务"}else{"F5 开始队列"}).clicked(){action=Some(Action::Start)}
@@ -185,7 +203,7 @@ impl App{
                     ui.menu_button("更多",|ui|{for(text,op)in [("保存任务列表    Ctrl+S",Action::Save),("加载任务列表    Ctrl+L",Action::Load),("合并所选视频",Action::Quick("t_join")),("合并所选音频",Action::Quick("t_ajoin")),("混流所选文件",Action::Quick("t_mux")),("合并所选 PDF",Action::Quick("d_merge")),("批量重命名副本",Action::Quick("t_rename"))]{if ui.button(text).clicked(){action=Some(op);ui.close_menu();}}});
                 });});ui.add_space(2.);
             ui.horizontal(|ui|{ui.spacing_mut().item_spacing.x=if narrow{4.}else{9.};for(filter,txt,num)in [(Filter::All,"全部",q.tasks.len()),(Filter::Pending,"等待中",q.count(State::Pending)),(Filter::Running,"处理中",active),(Filter::Done,"已完成",q.count(State::Done)),(Filter::Failed,"异常",failed)]{
-                let selected=self.filter==filter;let text=format!("{txt}  {num}");let size=if narrow{12.5}else{13.5};let galley=ui.painter().layout_no_wrap(text,if selected{strong(size)}else{FontId::proportional(size)},if selected{CLAY}else if filter==Filter::Failed&&failed>0{RED}else{DIM});let (r,s)=ui.allocate_exact_size(vec2(galley.size().x+if narrow{14.}else{21.},31.),Sense::click());if s.hovered()||selected{ui.painter().rect_filled(r,7.,if selected{TINT}else{WHITE});}let top_left=r.center()-galley.size()/2.;ui.painter().galley(top_left,galley,TEXT);if s.on_hover_cursor(CursorIcon::PointingHand).clicked(){self.filter=filter}
+                let selected=self.filter==filter;let text=format!("{txt}  {num}");let size=if narrow{12.5}else{13.5};let galley=ui.painter().layout_no_wrap(text,if selected{strong(size)}else{FontId::proportional(size)},if selected{CLAY}else if filter==Filter::Failed&&failed>0{RED}else{DIM});let (r,s)=ui.allocate_exact_size(vec2(galley.size().x+if narrow{14.}else{21.},31.),Sense::click());if s.hovered()||selected{ui.painter().rect_filled(r,7.,if selected{TINT}else{WHITE});}let top_left=r.center()-galley.size()/2.;ui.painter().galley(top_left,galley,TEXT);if s.on_hover_cursor(CursorIcon::PointingHand).clicked()&&self.filter!=filter{self.filter=filter;self.checked.clear();self.last_click=None}
             }});ui.add_space(2.);
             let visible:Vec<_>=q.tasks.iter().enumerate().filter(|(_,t)|self.filter.matches(t)).collect();let h=ui.available_height()-42.;let w=ui.available_width();let (r,_)=ui.allocate_exact_size(vec2(w,h),Sense::hover());let painter=ui.painter();painter.rect_filled(r,12.,WHITE);border(painter,r,12,EDGE);
             if empty||visible.is_empty(){let mut child=ui.new_child(UiBuilder::new().max_rect(r.shrink(8.)).layout(Layout::top_down(Align::Center)));let ui=&mut child;
@@ -231,6 +249,7 @@ impl App{
 fn tickbox(pt:&Painter,a:&Art,rect:Rect,on:bool){if on{pt.rect_filled(rect,4.,CLAY);a.icon(pt,"check",rect.center(),15.,WHITE)}else{pt.rect_filled(rect,4.,WHITE);border(pt,rect,4,Color32::from_rgb(182,174,163));}}
 impl App{
     fn shortcuts(&mut self,ctx:&Context){
+        if self.manager.open{return}
         if self.dialog!=Dialog::None||!self.suggest.is_empty(){return}
         let dropped=ctx.input(|i|i.raw.dropped_files.iter().filter_map(|f|f.path.clone()).collect::<Vec<_>>());if !dropped.is_empty(){if let Some(d)=&mut self.draft{if !d.p.no_file(){d.add(dropped)}}else{self.suggest=dropped}}
         if self.draft.is_some(){return}
@@ -270,9 +289,33 @@ impl App{
 impl eframe::App for App{fn update(&mut self,ctx:&Context,_:&mut eframe::Frame){self.draw(ctx)}}
 impl App{fn draw(&mut self,ctx:&Context){
         self.thumbs.update(ctx);if let Some(t)=self.started{self.elapsed=t.elapsed().as_secs_f64()}
-        if self.queue.tick(ctx,&self.ff,self.prefs.parallel){self.started=None;self.tip(format!("处理完毕   成功 {} 项，失败 {} 项，取消 {} 项",self.queue.count(State::Done),self.queue.count(State::Failed),self.queue.count(State::Canceled)));if self.prefs.notify{ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(UserAttentionType::Informational))}if self.prefs.open_done{if let Some(t)=self.queue.tasks.iter().rev().find(|t|t.state==State::Done){let _=reveal(&t.job.output);}}}
+        let finished=self.queue.tick(ctx,&self.ff,self.prefs.parallel);
+        if self.queue.running {
+            self.batch.extend(self.queue.tasks.iter().filter(|t|t.state==State::Running).map(|t|t.serial));
+        }
+        if finished {
+            self.started=None;
+            let (mut done,mut failed,mut canceled)=(0,0,0);
+            let mut result=None;
+            for task in self.queue.tasks.iter().filter(|t|self.batch.contains(&t.serial)){
+                match task.state{
+                    State::Done=>{done+=1;result=Some(task.job.output.clone());},
+                    State::Failed=>failed+=1,
+                    State::Canceled=>canceled+=1,
+                    _=>{}
+                }
+            }
+            self.tip(format!("本次处理完毕   成功 {done} 项，失败 {failed} 项，取消 {canceled} 项"));
+            if self.prefs.notify{ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(UserAttentionType::Informational))}
+            if self.prefs.open_done{if let Some(path)=result{let _=reveal(&path);}}
+        }
+        if self.filter!=Filter::All && !self.checked.is_empty(){
+            let visible:HashSet<_>=self.queue.tasks.iter().filter(|t|self.filter.matches(t)).map(|t|t.serial).collect();
+            self.checked.retain(|id|visible.contains(id));
+            self.last_click=self.last_click.filter(|id|visible.contains(id));
+        }
         let active=self.queue.count(State::Running)>0;if ctx.input(|i|i.viewport().close_requested())&& active{ctx.send_viewport_cmd(ViewportCommand::CancelClose);self.dialog=Dialog::Exit}if self.exit_wait&&!active{ctx.send_viewport_cmd(ViewportCommand::Close)}
-        self.poll_launches(ctx);self.shortcuts(ctx);self.toolbar(ctx);let home=self.home&&(self.welcome_open||self.queue.tasks.is_empty());if !home{self.bottom(ctx)}self.rail(ctx);if !self.home{self.catalogue(ctx)}if self.home&&(self.welcome_open||self.queue.tasks.is_empty()){self.welcome(ctx)}else{self.center(ctx)}if self.dialog==Dialog::None&&!self.suggest.is_empty(){self.suggestions(ctx)}else{self.dialogs(ctx)}
+        self.poll_launches(ctx);self.shortcuts(ctx);self.toolbar(ctx);let home=self.home&&(self.welcome_open||self.queue.tasks.is_empty());if !home{self.bottom(ctx)}self.rail(ctx);if !self.home{self.catalogue(ctx)}if self.home&&(self.welcome_open||self.queue.tasks.is_empty()){self.welcome(ctx)}else{self.center(ctx)}if self.manager.open{self.manage(ctx)}else if self.dialog==Dialog::None&&!self.suggest.is_empty(){self.suggestions(ctx)}else{self.dialogs(ctx)}
         if ctx.input(|i|!i.raw.hovered_files.is_empty()){let p=ctx.layer_painter(LayerId::new(Order::Tooltip,Id::new("drag")));let r=ctx.screen_rect().shrink(10.);p.rect_filled(r,13.,Color32::from_rgba_unmultiplied(250,238,224,240));border(&p,r,13,CLAY);self.art.icon(&p,"file-plus-2",r.center()-vec2(0.,31.),44.,CLAY);label(&p,r.center()+vec2(0.,25.),Align2::CENTER_CENTER,"松开以添加源文件",23.,CLAY,true);}
         if self.queue.running||active||self.draft.as_ref().is_some_and(|d|d.waiting()){ctx.request_repaint_after(Duration::from_millis(150))}else if self.toast_at.elapsed().as_secs()<8{ctx.request_repaint_after(Duration::from_secs(1))}
         #[cfg(feature="preview")]self.screenshot(ctx);
@@ -281,3 +324,4 @@ impl App{fn draw(&mut self,ctx:&Context){
 
 
 #[path="home.rs"] mod home;
+#[path="components.rs"] mod components;
